@@ -1,7 +1,8 @@
-fastapi
-uvicorn
-duckdb
-numpy
+streamlit
 pandas
+numpy
+requests
 scikit-learn
-pydantic
+scipy
+plotly
+statsmodels
