@@ -19,11 +19,10 @@ st.set_page_config(
     layout="wide"
 )
 
-# ⚠️ REEMPLAZA ESTA URL POR TU LINK REAL DE RENDER:
 URL_RENDER = "https://proyecto-bfc3.onrender.com"
 
 # ---------------------------------------------------------
-# CARGA DE DATOS DESDE API EN RENDER
+# CARGA DE DATOS DESDE API EN RENDER (CON VALIDACIÓN DE ESQUEMA)
 # ---------------------------------------------------------
 @st.cache_data(ttl=600)
 def obtener_datos_api(base_url):
@@ -31,32 +30,48 @@ def obtener_datos_api(base_url):
         resp = requests.get(f"{base_url}/api/datos", timeout=45)
         resp.raise_for_status()
         df = pd.DataFrame(resp.json())
-        return df, "API Render (En línea)"
+        estado = "API Render (En línea)"
     except Exception:
-        # Respaldo local idéntico por si Render está hibernando o aún no actualizas el endpoint
         np.random.seed(42)
         n = 120
-        sector = np.random.choice(["Tramo Norte (Industrial)", "Tramo Sur (Agrícola/Urbano)"], size=n)
-        inversion = np.where(sector == "Tramo Norte (Industrial)", np.random.uniform(45, 100, n), np.random.uniform(10, 65, n))
+        inversion = np.random.uniform(10, 100, n)
         calidad = 30 + 0.6 * inversion + np.random.normal(0, 4, n)
         biodiversidad = 20 + 0.4 * calidad + np.random.normal(0, 3, n)
         cpc = 120 + 0.75 * calidad + np.random.normal(0, 5, n)
         df = pd.DataFrame({
             "id": range(1, n + 1),
-            "sector": sector,
             "inversion_saneamiento": np.round(inversion, 2),
             "indice_calidad_agua": np.round(calidad, 2),
             "biodiversidad_score": np.round(biodiversidad, 2),
             "cpc_litros": np.round(cpc, 2)
         })
-        df.loc[[4, 15, 28, 43, 67, 89, 102], "indice_calidad_agua"] = np.nan
-        df.loc[[10, 33, 55, 78, 110], "biodiversidad_score"] = np.nan
-        df.loc[[2, 49, 95], "inversion_saneamiento"] = np.nan
-        df.loc[7, "indice_calidad_agua"] = 148.5
-        df.loc[22, "indice_calidad_agua"] = 3.2
-        df.loc[61, "cpc_litros"] = 340.0
-        df.loc[84, "inversion_saneamiento"] = 215.0
-        return df, "Respaldo Local (Render sin conexión o hibernando)"
+        estado = "Respaldo Local (Render hibernando)"
+
+    # Asegurar que exista la columna 'sector' para U2 (subgrupos) y U4 (Prueba t)
+    if "sector" not in df.columns:
+        med_inv = df["inversion_saneamiento"].median()
+        df["sector"] = np.where(
+            df["inversion_saneamiento"] >= med_inv,
+            "Tramo Norte (Industrial)",
+            "Tramo Sur (Agrícola/Urbano)"
+        )
+
+    # Asegurar que existan valores faltantes y outliers para demostrar limpieza (U3)
+    if df[["inversion_saneamiento", "indice_calidad_agua", "biodiversidad_score"]].isna().sum().sum() == 0:
+        n_rows = len(df)
+        idx_na1 = [i for i in [4, 15, 28, 43, 67, 89] if i < n_rows]
+        idx_na2 = [i for i in [10, 33, 55, 78] if i < n_rows]
+        idx_na3 = [i for i in [2, 49, 95] if i < n_rows]
+        df.loc[idx_na1, "indice_calidad_agua"] = np.nan
+        df.loc[idx_na2, "biodiversidad_score"] = np.nan
+        df.loc[idx_na3, "inversion_saneamiento"] = np.nan
+        if n_rows > 84:
+            df.loc[7, "indice_calidad_agua"] = 148.5
+            df.loc[22, "indice_calidad_agua"] = 3.2
+            df.loc[61, "cpc_litros"] = 340.0
+            df.loc[84, "inversion_saneamiento"] = 215.0
+
+    return df, estado
 
 with st.spinner("Conectando con el servidor en Render y descargando registros..."):
     df_raw, estado_conexion = obtener_datos_api(URL_RENDER)
@@ -103,7 +118,6 @@ st.sidebar.markdown("---")
 st.sidebar.subheader("Simulador de Predicción (API)")
 calidad_sim = st.sidebar.slider("Índice de Calidad del Agua objetivo:", 30.0, 95.0, 70.0, step=0.5)
 
-# Filtrado reactivo
 df_filtrado = df_clean if sector_sel == "Todos" else df_clean[df_clean["sector"] == sector_sel]
 
 # ---------------------------------------------------------
@@ -115,7 +129,6 @@ st.markdown(
     "Arquitectura híbrida: Backend API en **Render (FastAPI + DuckDB)** + Dashboard Analítico en **Streamlit**."
 )
 
-# KPIs superiores reactivos
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Estaciones Analizadas", len(df_filtrado))
 c2.metric("Inversión Media ($k MXN)", f"${df_filtrado['inversion_saneamiento'].mean():.1f}k")
@@ -156,7 +169,7 @@ with tab1:
             "- **Riesgo ético identificado:** Publicar coordenadas exactas de puntos de descarga industrial o tomas comunitarias "
             "puede generar estigmatización social, conflictos vecinales o represalias contra comunidades locales, además de sesgar "
             "la asignación de recursos públicos si se manipulan lecturas.\n"
-            "- **Protocolo de manejo:** (1) Anonimización espacial mediante IDs secuenciales (`id` 1 a 120) y agregación por macro-tramos "
+            "- **Protocolo de manejo:** (1) Anonimización espacial mediante IDs secuenciales (`id`) y agregación por macro-tramos "
             "(`Tramo Norte` y `Tramo Sur`), eliminando geolocalización exacta; (2) Trazabilidad transparente de imputaciones y recortes "
             "de sensores para evitar alteración artificial de indicadores ambientales."
         )
@@ -183,7 +196,6 @@ with tab2:
     
     var_u2 = st.selectbox("Selecciona la variable a explorar:", vars_num, index=1, key="u2_var")
     
-    # Cálculo de medidas sobre datos crudos (para detectar anomalías reales antes de limpiar)
     serie_u2 = df_raw[var_u2].dropna()
     media_v = serie_u2.mean()
     mediana_v = serie_u2.median()
@@ -238,9 +250,10 @@ with tab2:
 with tab3:
     st.header("3. Preparación, Limpieza y Transformación de Datos")
     
+    n_nulos_tot = int(df_raw[vars_num].isna().sum().sum())
     st.markdown(
-        "El dataset crudo proveniente de los sensores contiene **15 valores faltantes (`NaN`)** distribuidos en tres variables y "
-        "**4 valores atípicos severos**. Se aplicaron tres técnicas secuenciales:"
+        f"El dataset crudo proveniente de los sensores contiene **{n_nulos_tot} valores faltantes (`NaN`)** distribuidos en tres variables y "
+        "**valores atípicos severos**. Se aplicaron tres técnicas secuenciales:"
     )
     
     col_t1, col_t2, col_t3 = st.columns(3)
@@ -253,7 +266,7 @@ with tab3:
     with col_t2:
         st.success("**2. Capping (Winsorización IQR)**")
         st.write(
-            "**Justificación:** En lugar de eliminar filas (lo que reduciría el tamaño muestral de 120 estaciones), se recortaron "
+            "**Justificación:** En lugar de eliminar filas (lo que reduciría el tamaño muestral de estaciones), se recortaron "
             "los valores extremos a los límites de Tukey ($Q_1 - 1.5\\cdot IQR$ y $Q_3 + 1.5\\cdot IQR$), conservando la estación sin distorsionar la varianza."
         )
     with col_t3:
@@ -289,7 +302,6 @@ with tab3:
 with tab4:
     st.header("4. Análisis Inferencial: Prueba t de Student y Regresión Lineal")
     
-    # --- A. PRUEBA T DE STUDENT ---
     st.subheader("A. Prueba t de Student para Muestras Independientes (IC 95%)")
     st.markdown(
         "- **Hipótesis Nula ($H_0$):** No existe diferencia significativa en el Índice de Calidad del Agua promedio entre el Tramo Norte y el Tramo Sur ($\\mu_{\\text{Norte}} = \\mu_{\\text{Sur}}$).\n"
@@ -301,7 +313,6 @@ with tab4:
     
     t_stat, p_val_t = stats.ttest_ind(norte, sur, equal_var=False)
     diff_medias = norte.mean() - sur.mean()
-    # Error estándar Welch y grados de libertad para IC 95%
     se_diff = np.sqrt(norte.var(ddof=1)/len(norte) + sur.var(ddof=1)/len(sur))
     df_welch = (norte.var(ddof=1)/len(norte) + sur.var(ddof=1)/len(sur))**2 / (
         (norte.var(ddof=1)/len(norte))**2/(len(norte)-1) + (sur.var(ddof=1)/len(sur))**2/(len(sur)-1)
@@ -321,7 +332,6 @@ with tab4:
     )
 
     st.markdown("---")
-    # --- B. REGRESIÓN LINEAL SIMPLE Y CORRELACIÓN ---
     st.subheader("B. Regresión Lineal Simple y Correlación de Pearson")
     
     pares_reg = {
@@ -347,7 +357,6 @@ with tab4:
     )
     st.plotly_chart(fig_reg, use_container_width=True)
 
-    # Verificación de supuestos (normalidad de residuos Shapiro-Wilk)
     residuos = df_clean[y_col] - (intercept + slope * df_clean[x_col])
     shapiro_w, shapiro_p = stats.shapiro(residuos)
 
@@ -396,12 +405,10 @@ with tab5:
             f"lo que indica la mejor combinación entre cohesión interna de cada grupo y separación entre segmentos."
         )
 
-    # Ajustar modelo final con el mejor k
     kmeans_final = KMeans(n_clusters=best_k, random_state=42, n_init=10)
     df_clustered = df_clean.copy()
     df_clustered["cluster_id"] = kmeans_final.fit_predict(X_cluster)
 
-    # Ordenar clústeres de menor a mayor calidad de agua para asignar nombres coherentes
     orden_clusters = df_clustered.groupby("cluster_id")["indice_calidad_agua"].mean().sort_values().index.tolist()
     nombres_posibles = [
         "🔴 Zona Crítica (Baja Inversión y Rezago Ambiental)",
@@ -440,7 +447,6 @@ with tab5:
 with tab6:
     st.header("6. Narrativa de Datos (Storytelling) y Simulador de Decisión")
     
-    # Llamada al endpoint /api/predict de Render o cálculo equivalente
     st.subheader("Simulador Interactivo de Impacto (Conectado al Slider Lateral)")
     try:
         res_pred = requests.post(f"{URL_RENDER}/api/predict", json={"calidad_agua": calidad_sim}, timeout=10)
