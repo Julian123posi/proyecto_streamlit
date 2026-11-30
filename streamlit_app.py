@@ -20,7 +20,7 @@ st.set_page_config(
 )
 
 # ⚠️ REEMPLAZA ESTA URL POR TU LINK REAL DE RENDER:
-URL_RENDER = "https://tu-app-en-render.onrender.com"
+URL_RENDER = "https://proyecto-bfc3.onrender.com/"
 
 # ---------------------------------------------------------
 # CARGA DE DATOS DESDE API EN RENDER
